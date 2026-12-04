@@ -11,7 +11,7 @@ import time
 
 from .deck import load_deck, make_snapshot
 from .formatting import render_html
-from .handoff import GmailConfig, prepare_gmail
+from .handoff import GmailConfig, prepare_gmail, verify_gmail_handoff
 from .ledger import read_ledger, write_ledger
 from .mail import ConfigError, DeliveryError, MailConfig, make_message, recipient_key, send
 from .state import StateError, Store
@@ -84,6 +84,12 @@ def parser():
     ack.add_argument("--attempt-id", required=True)
     ack.add_argument("--result", required=True, choices=("accepted", "failed", "uncertain"))
     ack.add_argument("--message-id", help="仅 accepted 时填写 Gmail 返回的邮件 ID")
+    verify = commands.add_parser("verify-gmail", help="核对 Gmail 交接和回读账本")
+    verify.add_argument("--ledger", type=Path, required=True, help="从权威存储回读的账本")
+    verify.add_argument("--claimed-ledger", type=Path, required=True, help="发送前已领取的账本")
+    verify.add_argument("--handoff", type=Path, required=True, help="程序产生的 Gmail 交接文件")
+    verify.add_argument("--expected-ledger-id", required=True)
+    verify.add_argument("--message-id", help="核对已发送状态时填写 Gmail 真实回执 ID")
     export = commands.add_parser("export-state", help="导出私有 JSON 账本，不发送邮件")
     export.add_argument("--output", type=Path, required=True)
     restore = commands.add_parser("import-state", help="把持久账本恢复到空状态目录，不覆盖已有记录")
@@ -102,6 +108,13 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == "verify-gmail":
+            verify_gmail_handoff(
+                read_ledger(args.ledger), read_ledger(args.claimed_ledger), read_ledger(args.handoff),
+                expected_ledger_id=args.expected_ledger_id, provider_message_id=args.message_id,
+            )
+            print(json.dumps({"verified": True, "status": "sending" if args.message_id is None else "sent"}))
+            return 0
         deck = load_deck()
         if args.command == "validate":
             print(json.dumps({"valid": True, "cards": 78, "outcomes": 156,
